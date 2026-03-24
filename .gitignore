@@ -160,8 +160,8 @@ docker-compose.override.yaml
 .aider*
 .env
 
-**/CLAUDE.local.md
-**/CLAUDE.md
-AGENTS.md
 .cursorrules
 .cursor/
+
+# ModernPath CLI local data
+.modernpath/auth.json
