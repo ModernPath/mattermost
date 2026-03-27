@@ -39,3 +39,14 @@ All tests use Playwright's `page.route()` for API interception - no real Gemini 
 npx playwright test --grep @org-memory --project=chrome
 npx playwright test specs/functional/plugins/org_memory/org_memory_rhs.spec.ts --project=chrome
 ```
+
+## Critical Bug Found: CSRF Token Missing
+The webapp bundle (`webapp/dist/main.js`) was missing the `X-CSRF-Token` header in its `fetch()` POST requests to the plugin API. This caused Mattermost's CSRF protection to reject the requests as unauthenticated. Fixed by adding `"X-CSRF-Token": (document.cookie.match(/MMCSRF=([^;]+)/)||[])[1]||""` to the fetch headers.
+
+## Exploratory Testing Notes (2026-03-27)
+- Plugin binary only implements `/api/v1/query` POST endpoint (other spec'd routes return 404)
+- Slash command `/ask` is NOT registered by the deployed plugin binary
+- The deployed plugin tarball (`server/data/plugins/org-memory.tar.gz`) was built on Mar 24
+- Plugin source code (Go files) lives in gitignored `server/plugins/org-memory/server/` directory
+- pgvector extension must be manually installed in PostgreSQL for embeddings to work
+- Password field in Mattermost login form uses `name="password-input"` not `name="password"`
