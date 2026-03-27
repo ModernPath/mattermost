@@ -5,6 +5,15 @@
 
 import type {Page} from '@playwright/test';
 
+// -- Route URL patterns --
+
+const QUERY_ENDPOINT = '**/plugins/org-memory/api/v1/query';
+const FOLLOWUP_ENDPOINT = '**/plugins/org-memory/api/v1/query/followup';
+const THREAD_SUMMARY_GLOB = '**/plugins/org-memory/api/v1/threads/*/summary';
+const COMMANDS_ENDPOINT = '**/api/v4/commands/execute';
+
+// -- Default response factories --
+
 /**
  * Default mock response for a query — includes answer, citations, and session.
  */
@@ -77,24 +86,22 @@ export function defaultThreadSummaryResponse(rootId: string, overrides: Record<s
     };
 }
 
+// -- Internal helpers --
+
 /**
- * Intercept the query endpoint and return a mock response.
- *
- * @param page - Playwright page instance
- * @param response - The mock response to return (defaults to defaultQueryResponse)
- * @param delay - Optional delay in ms before fulfilling (useful for testing loading states)
- * @returns A promise that resolves when the route is registered
+ * Generic route interceptor: filters by HTTP method, applies optional delay,
+ * and fulfills with a JSON response body. Extracted to eliminate duplication
+ * across the individual mock functions.
  */
-export async function mockQueryResponse(
+async function interceptJsonRoute(
     page: Page,
-    response?: Record<string, any>,
+    urlPattern: string,
+    method: string,
+    body: Record<string, any>,
     delay?: number,
 ): Promise<void> {
-    const body = response || defaultQueryResponse();
-
-    await page.route('**/plugins/org-memory/api/v1/query', async (route) => {
-        // Only intercept POST requests to the query endpoint
-        if (route.request().method() !== 'POST') {
+    await page.route(urlPattern, async (route) => {
+        if (route.request().method() !== method) {
             await route.fallback();
             return;
         }
@@ -109,6 +116,23 @@ export async function mockQueryResponse(
             body: JSON.stringify(body),
         });
     });
+}
+
+// -- Public mock functions --
+
+/**
+ * Intercept the query endpoint and return a mock response.
+ *
+ * @param page - Playwright page instance
+ * @param response - The mock response to return (defaults to defaultQueryResponse)
+ * @param delay - Optional delay in ms before fulfilling (useful for testing loading states)
+ */
+export async function mockQueryResponse(
+    page: Page,
+    response?: Record<string, any>,
+    delay?: number,
+): Promise<void> {
+    await interceptJsonRoute(page, QUERY_ENDPOINT, 'POST', response || defaultQueryResponse(), delay);
 }
 
 /**
@@ -117,31 +141,13 @@ export async function mockQueryResponse(
  * @param page - Playwright page instance
  * @param response - The mock response to return (defaults to defaultFollowUpResponse)
  * @param delay - Optional delay in ms before fulfilling
- * @returns A promise that resolves when the route is registered
  */
 export async function mockFollowupResponse(
     page: Page,
     response?: Record<string, any>,
     delay?: number,
 ): Promise<void> {
-    const body = response || defaultFollowUpResponse();
-
-    await page.route('**/plugins/org-memory/api/v1/query/followup', async (route) => {
-        if (route.request().method() !== 'POST') {
-            await route.fallback();
-            return;
-        }
-
-        if (delay) {
-            await new Promise((resolve) => setTimeout(resolve, delay));
-        }
-
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify(body),
-        });
-    });
+    await interceptJsonRoute(page, FOLLOWUP_ENDPOINT, 'POST', response || defaultFollowUpResponse(), delay);
 }
 
 /**
@@ -150,27 +156,18 @@ export async function mockFollowupResponse(
  * @param page - Playwright page instance
  * @param rootId - The root post ID to match in the URL
  * @param summary - Optional custom summary response
- * @returns A promise that resolves when the route is registered
  */
 export async function mockThreadSummary(
     page: Page,
     rootId: string,
     summary?: Record<string, any>,
 ): Promise<void> {
-    const body = summary || defaultThreadSummaryResponse(rootId);
-
-    await page.route(`**/plugins/org-memory/api/v1/threads/${rootId}/summary`, async (route) => {
-        if (route.request().method() !== 'GET') {
-            await route.fallback();
-            return;
-        }
-
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify(body),
-        });
-    });
+    await interceptJsonRoute(
+        page,
+        `**/plugins/org-memory/api/v1/threads/${rootId}/summary`,
+        'GET',
+        summary || defaultThreadSummaryResponse(rootId),
+    );
 }
 
 /**
@@ -179,7 +176,7 @@ export async function mockThreadSummary(
  *
  * @param page - Playwright page instance
  * @param response - The mock response to return when resolved
- * @returns An object with a `resolve` function to fulfill the response
+ * @returns An object with `resolve` and `reject` functions to control fulfillment
  */
 export async function mockQueryResponseDeferred(
     page: Page,
@@ -194,7 +191,7 @@ export async function mockQueryResponseDeferred(
         rejectPromise = (error: string) => reject(new Error(error));
     });
 
-    await page.route('**/plugins/org-memory/api/v1/query', async (route) => {
+    await page.route(QUERY_ENDPOINT, async (route) => {
         if (route.request().method() !== 'POST') {
             await route.fallback();
             return;
@@ -223,8 +220,8 @@ export async function mockQueryResponseDeferred(
 }
 
 /**
- * Intercept the slash command execution and return a mock ephemeral response.
- * Mattermost handles slash commands through the /api/v4/commands/execute endpoint.
+ * Intercept slash command execution and return a mock ephemeral response.
+ * Only intercepts POST commands starting with '/ask'; all other commands fall through.
  *
  * @param page - Playwright page instance
  * @param responseText - The text to include in the ephemeral response
@@ -235,7 +232,7 @@ export async function mockSlashCommandResponse(
 ): Promise<void> {
     const text = responseText || 'Based on workspace conversations, the API decisions include REST endpoints and versioned APIs. [1](/test-team/pl/mock-post-1)';
 
-    await page.route('**/api/v4/commands/execute', async (route) => {
+    await page.route(COMMANDS_ENDPOINT, async (route) => {
         const request = route.request();
         if (request.method() !== 'POST') {
             await route.fallback();
@@ -265,12 +262,10 @@ export async function mockSlashCommandResponse(
 
 /**
  * Remove all org-memory API route interceptors.
- *
- * @param page - Playwright page instance
  */
 export async function unmockAllRoutes(page: Page): Promise<void> {
-    await page.unroute('**/plugins/org-memory/api/v1/query');
-    await page.unroute('**/plugins/org-memory/api/v1/query/followup');
-    await page.unroute('**/plugins/org-memory/api/v1/threads/*/summary');
-    await page.unroute('**/api/v4/commands/execute');
+    await page.unroute(QUERY_ENDPOINT);
+    await page.unroute(FOLLOWUP_ENDPOINT);
+    await page.unroute(THREAD_SUMMARY_GLOB);
+    await page.unroute(COMMANDS_ENDPOINT);
 }
