@@ -1,0 +1,146 @@
+# mp-sw-factory.yaml — Mattermost monorepo + org-memory plugin
+# This is a large Go + React/TypeScript monorepo (Mattermost server) with an
+# in-tree plugin at server/plugins/org-memory/ that is the primary development focus.
+
+# ─── AI Instruction Fields ──────────────────────────────────────────────────────
+
+testing: |
+  This repo has multiple test surfaces. The primary development focus is the
+  **org-memory plugin** at `server/plugins/org-memory/`.
+
+  ## Plugin Go tests (primary — run these first)
+  ```bash
+  cd server/plugins/org-memory/server && GOWORK=off go test -v -count=1 ./...
+  ```
+  - CRITICAL: `GOWORK=off` is required because the parent `server/go.work` workspace
+    interferes with the plugin's own `go.mod`.
+  - 21 test files covering: plugin lifecycle, configuration, hooks, worker, debounce,
+    circuit breaker, rate limiter, chunker, RAG engine, API, backfill, metrics,
+    channel summary worker, data retention, Gemini client, Gemini errors.
+  - Tests use `plugintest.API` mocks, `plugintest.NewDriver(t)` for DB driver mocks,
+    and `pluginapi.NewClient(api, driver)` for the client.
+  - Look for "PASS" or "FAIL" in output. Exit code 0 = all passed.
+
+  ## Plugin webapp tests
+  ```bash
+  cd server/plugins/org-memory/webapp && npm test
+  ```
+  - Jest 29 with jsdom environment, ts-jest for TypeScript.
+  - Coverage thresholds: branches 70%, functions 70%, lines 75%, statements 75%.
+  - Test files in `src/__tests__/`.
+
+  ## Mattermost server tests (only if modifying server/ code outside the plugin)
+  ```bash
+  cd server && make test-server
+  ```
+  - Requires Docker services (PostgreSQL, etc.) via `make start-docker`.
+  - Very slow — avoid unless modifying core server code.
+
+  ## Mattermost webapp tests (only if modifying webapp/ code)
+  ```bash
+  cd webapp && npm run test
+  ```
+  - Jest across multiple workspaces (channels, platform/*).
+
+  ## E2E tests
+  - **Cypress** (v15.11): `cd e2e-tests/cypress && npm run test:ci`
+  - **Playwright** (v1.58): `cd e2e-tests/playwright && npm run test:ci`
+  - Both require a running Mattermost server. Use `cd e2e-tests && make` for full setup.
+  - These are slow and should only be run selectively for relevant changes.
+
+linting: |
+  ## Plugin Go linting (primary)
+  There is no golangci-lint config specific to the plugin. Use `go vet`:
+  ```bash
+  cd server/plugins/org-memory/server && GOWORK=off go vet ./...
+  ```
+
+  ## Plugin webapp type checking
+  ```bash
+  cd server/plugins/org-memory/webapp && npm run lint
+  ```
+  This runs `tsc --noEmit` — a type checker, not a traditional linter. It reports
+  TypeScript type errors. No autofix available for type errors.
+
+  ## Mattermost server linting (only if modifying server/ code outside the plugin)
+  ```bash
+  cd server && make check-style
+  ```
+  - Uses golangci-lint v2.6.0 with config at `server/.golangci.yml`.
+  - Linters: bidichk, errcheck, govet, ineffassign, misspell, modernize, revive,
+    staticcheck, unconvert, unused, whitespace.
+
+  ## Mattermost webapp linting (only if modifying webapp/ code)
+  ```bash
+  cd webapp && npm run check
+  ```
+  - ESLint 8.57 across all workspaces.
+  - Autofix: `cd webapp && npm run fix`
+
+  ## Mattermost webapp type checking
+  ```bash
+  cd webapp && npm run check-types
+  ```
+
+install: |
+  ## Plugin dependencies (primary)
+  ```bash
+  # Go dependencies (plugin server)
+  cd server/plugins/org-memory/server && GOWORK=off go mod download
+
+  # Webapp dependencies (plugin frontend)
+  cd server/plugins/org-memory/webapp && npm install
+  ```
+
+  ## Full Mattermost dependencies (if needed)
+  ```bash
+  # Server Go workspace setup
+  cd server && make setup-go-work && go mod download
+
+  # Webapp npm dependencies
+  cd webapp && npm install
+
+  # Docker services for local dev (PostgreSQL, Redis, Minio, etc.)
+  cd server && make start-docker
+  ```
+
+  ## Requirements
+  - Go 1.24+ (check `server/.go-version` for exact version)
+  - Node.js 24+ / npm 11+
+  - Docker & docker-compose (for server integration tests)
+  - PostgreSQL with pgvector extension (for plugin)
+
+logs: |
+  ## Plugin logs
+  - Plugin logs go through Mattermost's plugin logging API (`p.API.LogInfo`,
+    `p.API.LogError`, `p.API.LogWarn`).
+  - In development: logs appear in the Mattermost server stdout/stderr.
+  - Test output: `go test -v` shows log output inline.
+
+  ## Server logs
+  - Dev server: `cd server && make run-server` — logs to stdout.
+  - Docker services: `docker-compose logs -f` from `server/`.
+
+  ## Webapp logs
+  - Browser console for frontend debugging.
+  - Webpack dev server output: `cd webapp && make dev`
+
+coderabbit: auto
+
+# ─── Pipeline Step Configuration ────────────────────────────────────────────────
+
+steps:
+  run_lint:
+    # Lint plugin Go code + typecheck plugin webapp
+    check: "(cd server/plugins/org-memory/server && GOWORK=off go vet ./...) && (cd server/plugins/org-memory/webapp && npx tsc --noEmit)"
+    context: "(cd server/plugins/org-memory/server && GOWORK=off go vet ./... 2>&1) | tail -30; (cd server/plugins/org-memory/webapp && npx tsc --noEmit 2>&1) | tail -30"
+
+  run_tests:
+    # Run plugin Go tests + plugin webapp tests
+    check: "(cd server/plugins/org-memory/server && GOWORK=off go test -count=1 ./...) && (cd server/plugins/org-memory/webapp && npm test -- --watchAll=false)"
+    context: "(cd server/plugins/org-memory/server && GOWORK=off go test -v -count=1 ./... 2>&1) | tail -80; (cd server/plugins/org-memory/webapp && npm test -- --watchAll=false 2>&1) | tail -40"
+
+  check_build:
+    # Build plugin server binary (native platform only) + webapp bundle
+    check: "(cd server/plugins/org-memory/server && GOWORK=off go build -o /dev/null .) && (cd server/plugins/org-memory/webapp && npx webpack --mode=production)"
+    context: "(cd server/plugins/org-memory/server && GOWORK=off go build -o /dev/null . 2>&1) | tail -30; (cd server/plugins/org-memory/webapp && npx webpack --mode=production 2>&1) | tail -30"
